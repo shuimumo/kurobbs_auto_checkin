@@ -92,8 +92,8 @@ class KurobbsClient:
             raise KurobbsClientException("User game list is missing in response.")
         return res.data
 
-    def checkin(self) -> Response:
-        """Perform the check-in operation."""
+    def checkin_all_games(self) -> None:
+        """Perform game check-in for all bound games (战双, 鸣潮, etc.)."""
         mine_info = self.get_mine_info()
         user_game_list = self.get_user_game_list(user_id=mine_info.get("mine", {}).get("userId", 0))
 
@@ -103,16 +103,29 @@ class KurobbsClient:
         role_list = user_game_list.get("defaultRoleList") or []
         if not role_list:
             raise KurobbsClientException("No default role found for the user.")
-        role_info = role_list[0]
 
-        data = {
-            "gameId": role_info.get("gameId", 2),
-            "serverId": role_info.get("serverId"),
-            "roleId": role_info.get("roleId", 0),
-            "userId": role_info.get("userId", 0),
-            "reqMonth": f"{beijing_time.month:02d}",
-        }
-        return self._post(self.SIGN_URL, data)
+        game_names = {2: "战双", 3: "鸣潮"}
+        seen_game_ids = set()
+        for role_info in role_list:
+            game_id = role_info.get("gameId")
+            if game_id in seen_game_ids:
+                continue
+            seen_game_ids.add(game_id)
+
+            data = {
+                "gameId": game_id,
+                "serverId": role_info.get("serverId"),
+                "roleId": role_info.get("roleId", 0),
+                "userId": role_info.get("userId", 0),
+                "reqMonth": f"{beijing_time.month:02d}",
+            }
+            resp = self._post(self.SIGN_URL, data)
+            game_name = game_names.get(game_id, f"游戏(gameId={game_id})")
+            if resp.success:
+                self.result[f"checkin_{game_id}"] = f"{game_name}签到成功"
+                logger.info("{} -> {}", game_name, "签到成功")
+            else:
+                self.exceptions.append(KurobbsClientException(f"{game_name}签到失败, {resp.msg}"))
 
     def sign_in(self) -> Response:
         """Perform the sign-in operation."""
@@ -135,12 +148,7 @@ class KurobbsClient:
 
     def start(self):
         """Start the sign-in process."""
-        self._process_sign_action(
-            action_name="checkin",
-            action_method=self.checkin,
-            success_message="签到奖励签到成功",
-            failure_message="签到奖励签到失败",
-        )
+        self.checkin_all_games()
 
         self._process_sign_action(
             action_name="sign_in",
